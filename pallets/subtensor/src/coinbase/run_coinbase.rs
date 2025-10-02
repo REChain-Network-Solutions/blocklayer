@@ -19,10 +19,26 @@ macro_rules! tou64 {
 }
 
 impl<T: Config> Pallet<T> {
-    pub fn run_coinbase(block_emission: U96F32) {
+    pub fn run_coinbase(total_block_emission: U96F32) {
         // --- 0. Get current block.
         let current_block: u64 = Self::get_current_block_as_u64();
         log::debug!("Current block: {current_block:?}");
+
+        // Calculate `subnet_block_emission` and `node_validator_block_emission` from
+        // `total_block_emission`.
+        let node_validator_emission_percent =
+            U96F32::from_num(NodeValidatorEmissionsPercent::<T>::get().deconstruct())
+                .saturating_div(U96F32::from_num(100));
+        let node_validator_block_emission =
+            total_block_emission.saturating_mul(node_validator_emission_percent);
+        let subnet_block_emission =
+            total_block_emission.saturating_sub(node_validator_block_emission);
+
+        // Increment pending validator emissions to be paid out at the end of the era.
+        let next_pending_node_validator_emissions = node_validator_block_emission
+            .to_num::<u64>()
+            .saturating_add(PendingNodeValidatorEmissions::<T>::get().into());
+        PendingNodeValidatorEmissions::<T>::set(next_pending_node_validator_emissions.into());
 
         // --- 1. Get all netuids (filter out root)
         let subnets: Vec<NetUid> = Self::get_all_subnet_netuids()
@@ -64,7 +80,7 @@ impl<T: Config> Pallet<T> {
             let moving_price_i: U96F32 = Self::get_moving_alpha_price(*netuid_i);
             log::debug!("moving_price_i: {moving_price_i:?}");
             // Emission is price over total.
-            let default_tao_in_i: U96F32 = block_emission
+            let default_tao_in_i: U96F32 = subnet_block_emission
                 .saturating_mul(moving_price_i)
                 .checked_div(total_moving_prices)
                 .unwrap_or(asfloat!(0.0));
@@ -80,12 +96,13 @@ impl<T: Config> Pallet<T> {
             let mut alpha_in_i: U96F32;
             let mut tao_in_i: U96F32;
             let tao_in_ratio: U96F32 = default_tao_in_i.safe_div_or(
-                U96F32::saturating_from_num(block_emission),
+                U96F32::saturating_from_num(subnet_block_emission),
                 U96F32::saturating_from_num(0.0),
             );
             if price_i < tao_in_ratio {
-                tao_in_i = price_i.saturating_mul(U96F32::saturating_from_num(block_emission));
-                alpha_in_i = block_emission;
+                tao_in_i =
+                    price_i.saturating_mul(U96F32::saturating_from_num(subnet_block_emission));
+                alpha_in_i = subnet_block_emission;
                 let difference_tao: U96F32 = default_tao_in_i.saturating_sub(tao_in_i);
                 // Difference becomes buy.
                 let buy_swap_result = Self::swap_tao_for_alpha(
