@@ -16,7 +16,7 @@ use substrate_fixed::types::{I96F32, I110F18, U64F64, U96F32};
 use subtensor_runtime_common::{
     AlphaCurrency, Currency as CurrencyT, NetUid, NetUidStorageIndex, TaoCurrency,
 };
-use subtensor_swap_interface::{OrderType, SwapHandler};
+use subtensor_swap_interface::{Order, SwapHandler};
 
 use super::mock;
 use super::mock::*;
@@ -84,12 +84,14 @@ fn test_add_stake_ok_no_emission() {
         ));
 
         let (tao_expected, _) = mock::swap_alpha_to_tao(netuid, alpha_staked);
-        let approx_fee =
-            <Test as pallet::Config>::SwapInterface::approx_fee_amount(netuid.into(), amount);
+        let approx_fee = <Test as pallet::Config>::SwapInterface::approx_fee_amount(
+            netuid.into(),
+            TaoCurrency::from(amount),
+        );
 
         assert_abs_diff_eq!(
             SubtensorModule::get_total_stake_for_hotkey(&hotkey_account_id),
-            tao_expected + approx_fee.into(), // swap returns value after fee, so we need to compensate it
+            tao_expected + approx_fee, // swap returns value after fee, so we need to compensate it
             epsilon = 10000.into(),
         );
 
@@ -729,7 +731,11 @@ fn test_remove_stake_total_balance_no_change() {
             amount.into()
         ));
 
-        let fee = <Test as Config>::SwapInterface::approx_fee_amount(netuid.into(), amount);
+        let fee = <Test as Config>::SwapInterface::approx_fee_amount(
+            netuid.into(),
+            TaoCurrency::from(amount),
+        )
+        .to_u64();
         assert_abs_diff_eq!(
             SubtensorModule::get_coldkey_balance(&coldkey_account_id),
             amount - fee,
@@ -864,7 +870,7 @@ fn test_remove_stake_insufficient_liquidity() {
             &coldkey,
             netuid,
             amount_staked.into(),
-            <Test as Config>::SwapInterface::max_price().into(),
+            <Test as Config>::SwapInterface::max_price(),
             false,
             false,
         )
@@ -3743,8 +3749,9 @@ fn test_add_stake_limit_ok() {
         // Check that 450 TAO less fees balance still remains free on coldkey
         let fee = <tests::mock::Test as pallet::Config>::SwapInterface::approx_fee_amount(
             netuid.into(),
-            amount / 2,
-        ) as f64;
+            TaoCurrency::from(amount / 2),
+        )
+        .to_u64() as f64;
         assert_abs_diff_eq!(
             SubtensorModule::get_coldkey_balance(&coldkey_account_id),
             amount / 2 - fee as u64,
@@ -4026,18 +4033,16 @@ fn test_add_stake_specific_stake_into_subnet_fail() {
         );
 
         // Add stake as new hotkey
-        let expected_alpha = AlphaCurrency::from(
-            <Test as Config>::SwapInterface::swap(
-                netuid.into(),
-                OrderType::Buy,
-                tao_staked.into(),
-                <Test as Config>::SwapInterface::max_price(),
-                false,
-                true,
-            )
-            .map(|v| v.amount_paid_out)
-            .unwrap_or_default(),
-        );
+        let order = GetAlphaForTao::<Test>::with_amount(tao_staked);
+        let expected_alpha = <Test as Config>::SwapInterface::swap(
+            netuid.into(),
+            order,
+            <Test as Config>::SwapInterface::max_price(),
+            false,
+            true,
+        )
+        .map(|v| v.amount_paid_out)
+        .unwrap_or_default();
         assert_ok!(SubtensorModule::add_stake(
             RuntimeOrigin::signed(coldkey_account_id),
             hotkey_account_id,
@@ -4163,7 +4168,7 @@ fn test_remove_99_9989_per_cent_stake_leaves_a_little() {
         ));
 
         // Check that all alpha was unstaked and 99% TAO balance was returned (less fees)
-        // let fee = <Test as Config>::SwapInterface::approx_fee_amount(netuid.into(), (amount as f64 * 0.99) as u64);
+        // let fee = <Test as Config>::SwapExt::approx_fee_amount(netuid.into(), (amount as f64 * 0.99) as u64);
         assert_abs_diff_eq!(
             SubtensorModule::get_coldkey_balance(&coldkey_account_id),
             (amount as f64 * 0.99) as u64 - fee,
@@ -4467,11 +4472,11 @@ fn test_stake_into_subnet_ok() {
                 .to_num::<f64>();
 
         // Initialize swap v3
+        let order = GetAlphaForTao::<Test>::with_amount(0);
         assert_ok!(<tests::mock::Test as pallet::Config>::SwapInterface::swap(
             netuid.into(),
-            OrderType::Buy,
-            0,
-            u64::MAX,
+            order,
+            TaoCurrency::MAX,
             false,
             true
         ));
@@ -4521,11 +4526,11 @@ fn test_stake_into_subnet_low_amount() {
                 .to_num::<f64>();
 
         // Initialize swap v3
+        let order = GetAlphaForTao::<Test>::with_amount(0);
         assert_ok!(<tests::mock::Test as pallet::Config>::SwapInterface::swap(
             netuid.into(),
-            OrderType::Buy,
-            0,
-            u64::MAX,
+            order,
+            TaoCurrency::MAX,
             false,
             true
         ));
@@ -4569,11 +4574,11 @@ fn test_unstake_from_subnet_low_amount() {
         mock::setup_reserves(netuid, tao_reserve, alpha_in);
 
         // Initialize swap v3
+        let order = GetAlphaForTao::<Test>::with_amount(0);
         assert_ok!(<tests::mock::Test as pallet::Config>::SwapInterface::swap(
             netuid.into(),
-            OrderType::Buy,
-            0,
-            u64::MAX,
+            order,
+            TaoCurrency::MAX,
             false,
             true
         ));
@@ -4627,11 +4632,11 @@ fn test_stake_into_subnet_prohibitive_limit() {
         mock::setup_reserves(netuid, tao_reserve, alpha_in);
 
         // Initialize swap v3
+        let order = GetAlphaForTao::<Test>::with_amount(0);
         assert_ok!(<tests::mock::Test as pallet::Config>::SwapInterface::swap(
             netuid.into(),
-            OrderType::Buy,
-            0,
-            u64::MAX,
+            order,
+            TaoCurrency::MAX,
             false,
             true
         ));
@@ -4683,11 +4688,11 @@ fn test_unstake_from_subnet_prohibitive_limit() {
         mock::setup_reserves(netuid, tao_reserve, alpha_in);
 
         // Initialize swap v3
+        let order = GetAlphaForTao::<Test>::with_amount(0);
         assert_ok!(<tests::mock::Test as pallet::Config>::SwapInterface::swap(
             netuid.into(),
-            OrderType::Buy,
-            0,
-            u64::MAX,
+            order,
+            TaoCurrency::MAX,
             false,
             true
         ));
@@ -4759,11 +4764,11 @@ fn test_unstake_full_amount() {
         mock::setup_reserves(netuid, tao_reserve, alpha_in);
 
         // Initialize swap v3
+        let order = GetAlphaForTao::<Test>::with_amount(0);
         assert_ok!(<tests::mock::Test as pallet::Config>::SwapInterface::swap(
             netuid.into(),
-            OrderType::Buy,
-            0,
-            u64::MAX,
+            order,
+            TaoCurrency::MAX,
             false,
             true
         ));
