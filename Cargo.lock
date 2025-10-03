@@ -10420,6 +10420,9 @@ dependencies = [
  "subtensor-runtime-common",
  "subtensor-swap-interface",
  "tle",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber 0.3.19",
  "w3f-bls",
 ]
 
